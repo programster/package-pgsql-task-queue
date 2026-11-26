@@ -147,10 +147,7 @@ final readonly class Task
             self::assertValidName($group, "group");
         }
 
-        if ($priority < self::MIN_PRIORITY || $priority > self::MAX_PRIORITY)
-        {
-            throw new \InvalidArgumentException("A task's priority must fit in 32 bits, not {$priority}.");
-        }
+        self::assertValidPriority($priority);
 
         if ($leaseSeconds < 1 || $leaseSeconds > self::MAX_LEASE_SECONDS)
         {
@@ -239,6 +236,21 @@ final readonly class Task
             TaskStatus::from((string)$row['status']),
             new \DateTimeImmutable((string)$row['created_at'])
         );
+    }
+
+
+    /**
+     * Check a priority fits in the INT column it's stored in, as create() and TaskQueue::reprioritise() need it to.
+     * @internal - for the package's own code, so the rule is in one place.
+     * @param int $priority
+     * @throws \InvalidArgumentException - if it doesn't fit in 32 bits.
+     */
+    public static function assertValidPriority(int $priority) : void
+    {
+        if ($priority < self::MIN_PRIORITY || $priority > self::MAX_PRIORITY)
+        {
+            throw new \InvalidArgumentException("A task's priority must fit in 32 bits, not {$priority}.");
+        }
     }
 
 

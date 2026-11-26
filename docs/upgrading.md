@@ -1,5 +1,14 @@
 # Upgrading
 
+## 1.0.0-alpha7
+- Adds `TaskQueue::reprioritise($task, $priority)`, to change the priority of a task that no worker has taken yet. Only
+  its priority changes: it keeps its ID, data, group, dependencies and created time, so it keeps its place by age among
+  the tasks of its new priority. It returns the task as it is now. See
+  [Changing a task's priority](looking-after-the-queue.md#changing-a-tasks-priority).
+- Adds `Exceptions\ExceptionTaskAlreadyRunning`, which `reprioritise()` throws for a task a worker has already taken.
+  A task that's no longer in the queue throws `ExceptionTaskNotFound`, as elsewhere.
+- Nothing to change when upgrading.
+
 ## 1.0.0-alpha6
 - No longer needs `ramsey/uuid` (or, through it, `ramsey/collection` and `brick/math`). Task IDs are generated with
   `programster/pgsql-lib`'s `PgsqlLib::generateUuid()` instead, so it now needs `programster/pgsql-lib` 3.2 or later.

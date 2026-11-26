@@ -3,6 +3,7 @@
 - [Creating the tables](#creating-the-tables)
 - [Adding tasks in your own transaction](#adding-tasks-in-your-own-transaction)
 - [Reading and cancelling tasks](#reading-and-cancelling-tasks)
+- [Changing a task's priority](#changing-a-tasks-priority)
 - [Finding tasks by their data](#finding-tasks-by-their-data)
 
 ## Creating the tables
@@ -52,6 +53,45 @@ assert($queue->fetch($report->getId())->getStatus() === TaskStatus::WAITING);
 $removed = $queue->delete($report);
 assert($removed->count() === 0 && $queue->fetchGroup('monthly')->count() === 0);
 ```
+
+## Changing a task's priority
+`reprioritise()` changes the priority of a task that no worker has taken yet (it's `WAITING`, or `BLOCKED` by its
+dependencies), e.g. to move a member's tasks up once they've paid. Only its priority changes, in one atomic `UPDATE`:
+it keeps its ID, data, group, dependencies and created time, so among the tasks of its new priority it keeps its place
+by age (a task raised to the top priority goes ahead of newer tasks already there, and behind older ones). Deleting it
+and enqueueing it again instead would give it a new ID and put it at the back. It returns the task as it is now, as a
+`Task` is readonly, so the one given still has its old priority.
+
+```php
+$free = 0;
+$paid = 10;
+$queue->enqueue(Task::create('transcribe', ['memberId' => 7, 'meetingId' => 1], priority: $free));
+$queue->enqueue(Task::create('transcribe', ['memberId' => 8, 'meetingId' => 2], priority: $paid));
+
+// Member 7 subscribes, so their tasks that are still waiting move up, ahead of member 8's, which is newer.
+foreach ($queue->fetchWithData('transcribe', ['memberId' => 7]) as $task)
+{
+    try
+    {
+        $queue->reprioritise($task, $paid);
+    }
+    catch (ExceptionTaskAlreadyRunning | ExceptionTaskNotFound)
+    {
+        // A worker took it (or finished it) after it was fetched, so its priority no longer matters.
+    }
+}
+
+assert($queue->fetchWithData('transcribe', ['memberId' => 7])->first()->getPriority() === $paid);
+```
+
+A task that a worker has already taken can't be reprioritised: it throws `ExceptionTaskAlreadyRunning`, and changes
+nothing. A worker can take a task at any moment between it being fetched and `reprioritise()` being called, so be
+ready for that, as above. A task that's no longer in the queue (it's been handled, has failed or was deleted) throws
+`ExceptionTaskNotFound`, and a priority that doesn't fit in 32 bits throws `InvalidArgumentException`, as in
+`Task::create()`. Each task is changed on its own, so if one throws, those before it have still been changed.
+
+Changing a priority doesn't wake idle workers, as it never makes a task ready to run: a worker only waits when none of
+the tasks it could take are ready.
 
 ## Finding tasks by their data
 `fetchWithData()` returns the tasks of a type whose data contains what's given, using PostgreSQL's JSONB

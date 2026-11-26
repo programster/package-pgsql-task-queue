@@ -1,9 +1,9 @@
 <?php
 
 /*
- * A queue of tasks in PostgreSQL: add tasks to it (with the tasks each depends on), read them, and cancel them. A
- * Worker takes them and runs them. Create its tables first, with TaskQueue::createTables() (or the SQL from
- * getCreateTablesSql(), in the application's own migrations).
+ * A queue of tasks in PostgreSQL: add tasks to it (with the tasks each depends on), read them, change their priority,
+ * and cancel them. A Worker takes them and runs them. Create its tables first, with TaskQueue::createTables() (or the
+ * SQL from getCreateTablesSql(), in the application's own migrations).
  *
  * A task is removed from the queue once it's been handled, or has failed, so the queue only ever holds the tasks that
  * are still to run. Keeping a record of what was done is up to the application.
@@ -259,6 +259,31 @@ final readonly class TaskQueue
     public function extendLease(Task $task, int $seconds) : void
     {
         $this->m_store->extendLease($task, $seconds);
+    }
+
+
+    /**
+     * Change the priority of a task that no worker has taken yet (it's waiting, or blocked by its dependencies), e.g.
+     * to move a member's tasks up once they've paid. Only its priority changes, atomically: it keeps its ID, data,
+     * group, dependencies and created time, so among the tasks of its new priority, it keeps its place by age.
+     *
+     * A worker may take the task between it being fetched and this being called, in which case nothing is changed,
+     * and this throws, as a running task's priority no longer means anything.
+     *
+     * @param Task $task - a task in the queue, as returned by enqueue() or fetched.
+     *
+     * @param int $priority - its new priority, which must fit in 32 bits, as in Task::create(). Higher goes first.
+     *
+     * @return Task - the task as it is now, with its new priority (the one given isn't changed, as a Task is readonly).
+     *
+     * @throws \InvalidArgumentException - if the priority doesn't fit in 32 bits.
+     * @throws \LogicException - if the task hasn't been enqueued, so has no ID.
+     * @throws Exceptions\ExceptionTaskAlreadyRunning - if a worker has already taken it.
+     * @throws Exceptions\ExceptionTaskNotFound - if it isn't in the queue, e.g. it's been handled, or deleted.
+     */
+    public function reprioritise(Task $task, int $priority) : Task
+    {
+        return $this->m_store->reprioritise($task, $priority);
     }
 
 

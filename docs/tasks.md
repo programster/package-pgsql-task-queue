@@ -30,6 +30,9 @@ Task::create('', []);
 A task made with `Task::create()` isn't queued yet. `TaskQueue::enqueue()` returns the tasks as they were added, with
 an ID (a UUID v7), a status (`TaskStatus::BLOCKED`, `WAITING` or `RUNNING`) and a created time.
 
+A task's priority can still be changed until a worker takes it, with `TaskQueue::reprioritise()` (see
+[Changing a task's priority](looking-after-the-queue.md#changing-a-tasks-priority)).
+
 ## Dependencies
 A task can depend on others, given as a `TaskCollection` (or their IDs, as a `TaskIdCollection`, below). It only
 runs once they've all finished. When you're creating a task and the tasks it depends on together, enqueue them all in

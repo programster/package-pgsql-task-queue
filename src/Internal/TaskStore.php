@@ -20,6 +20,7 @@ use Programster\PgsqlLib\PgSqlConnection;
 use Programster\PgsqlLib\PgsqlLib;
 use Programster\PgsqlLib\UuidVersion;
 use Programster\PgsqlTaskQueue\DependencyFailurePolicy;
+use Programster\PgsqlTaskQueue\Exceptions\ExceptionTaskAlreadyRunning;
 use Programster\PgsqlTaskQueue\Exceptions\ExceptionTaskNotFound;
 use Programster\PgsqlTaskQueue\Exceptions\ExceptionTasksExpired;
 use Programster\PgsqlTaskQueue\ExpiredTask;
@@ -315,6 +316,59 @@ final readonly class TaskStore
         {
             throw new ExceptionTaskNotFound("Task {$task->getId()} isn't running, so its lease can't be extended.");
         }
+    }
+
+
+    /**
+     * Change the priority of a task that no worker has taken yet (it's blocked or waiting), in one UPDATE, so nothing
+     * else about it changes, including its place by age (its seq) among the tasks of its new priority.
+     *
+     * @param Task $task
+     *
+     * @param int $priority
+     *
+     * @return Task - as it is now, with its new priority.
+     *
+     * @throws \InvalidArgumentException - if the priority doesn't fit in 32 bits.
+     * @throws \LogicException - if the task hasn't been queued.
+     * @throws ExceptionTaskAlreadyRunning - if a worker has taken it.
+     * @throws ExceptionTaskNotFound - if it's no longer in the queue.
+     */
+    public function reprioritise(Task $task, int $priority) : Task
+    {
+        Task::assertValidPriority($priority);
+        $columns = self::TASK_COLUMNS;
+
+        // A worker claiming it at the same moment holds its row, so this waits for the claim, then sees the lease and
+        // changes nothing, rather than changing a task that's running.
+        $query = <<<SQL
+            UPDATE {$this->m_taskTable} SET priority = $2
+            WHERE id = $1 AND lease_expires_at IS NULL
+            RETURNING {$columns}
+            SQL;
+
+        $row = pg_fetch_assoc($this->m_connection->query($query, [$task->getId(), $priority]));
+
+        if ($row !== false)
+        {
+            $reprioritised = Task::createFromRow($row, $this->fetchDependsOnIds($task->getId()));
+        }
+        else
+        {
+            // Only to say why nothing changed. A task that's gone can't come back in between, as IDs aren't reused.
+            $leaseQuery = "SELECT lease_expires_at FROM {$this->m_taskTable} WHERE id = $1";
+            $leaseRow = pg_fetch_assoc($this->m_connection->query($leaseQuery, [$task->getId()]));
+
+            if ($leaseRow !== false)
+            {
+                $message = "Task {$task->getId()} is already running, so its priority can't be changed.";
+                throw new ExceptionTaskAlreadyRunning($message);
+            }
+
+            throw new ExceptionTaskNotFound("There's no task {$task->getId()} in the queue, to change its priority.");
+        }
+
+        return $reprioritised;
     }
 
 
