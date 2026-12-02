@@ -5,7 +5,7 @@
  * task has been removed from the queue, and so have the tasks that depended on it whose policy is to be removed with
  * it (DependencyFailurePolicy::REMOVE), directly or through others.
  *
- * They're all given here, as they were in the queue, so they can be re-enqueued (TaskQueue::enqueue($task,
+ * They're all given here, as they were in the queue, so they can be re-enqueued (TaskStore::enqueue($task,
  * ...$dependents)), with their dependencies on each other linked up again.
  */
 
@@ -15,7 +15,7 @@ namespace Programster\PgsqlTaskQueue\Exceptions;
 
 
 use Programster\PgsqlTaskQueue\Task;
-use Programster\PgsqlTaskQueue\TaskCollection;
+use Programster\PgsqlTaskQueue\Collections\TaskCollection;
 
 
 final class ExceptionTaskFailed extends \RuntimeException
@@ -32,6 +32,7 @@ final class ExceptionTaskFailed extends \RuntimeException
     public function __construct(Task $task, TaskCollection $dependents, \Throwable $cause)
     {
         $removed = $dependents->count();
+
         $message = "Task {$task->getId()} ({$task->getType()}) failed, removing {$removed} that depended on it: "
             . $cause->getMessage();
 

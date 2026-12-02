@@ -13,45 +13,57 @@ application starts:
 
 ```php
 use Programster\PgsqlLib\PgSqlConnection;
+use Programster\PgsqlTaskQueue\TaskStore;
 
 $connection = PgSqlConnection::create('localhost', 'app', 'app', 'secret');
-TaskQueue::createTables($connection);
-TaskQueue::createTables($connection); // Safe to run again.
+TaskStore::createTables($connection);
+TaskStore::createTables($connection); // Safe to run again.
 ```
 
 Or put its SQL in your own migrations:
 
 ```php
-$sql = TaskQueue::getCreateTablesSql('jobs');
+use Programster\PgsqlTaskQueue\TaskStore;
+
+$sql = TaskStore::getCreateTablesSql('jobs');
 assert(str_contains($sql, 'CREATE TABLE IF NOT EXISTS "jobs".task ('));
 ```
 
-A queue in another schema is given it too: `new TaskQueue($connection, null, 'jobs')`. The tables only hold tasks
-still to run: a task is removed once it's handled, or has failed, so they stay small, and there's nothing to clear out.
+A store in another schema is given it too: `TaskStore::getInstance($connection, null, 'jobs')`. Every queue of a
+store is in its tables, so a queue needs nothing creating. The tables only hold tasks still to run: a task is removed
+once it's handled, or has failed, so they stay small, and there's nothing to clear out.
 
 ## Adding tasks in your own transaction
 If the connection is already in a transaction, the tasks are added in a savepoint within it, so they're only kept if
 it's committed, e.g. a welcome email is only sent for a member who was saved:
 
 ```php
-$queue = new TaskQueue($connection);
+use Programster\PgsqlTaskQueue\Task;
+use Programster\PgsqlTaskQueue\TaskStore;
+
+// $connection is your PgSqlConnection.
+$store = TaskStore::getInstance($connection);
 $connection->query('BEGIN');
 // ... save the member.
-$queue->enqueue(Task::create('send-welcome-email', ['memberId' => 42], group: 'member-42'));
+$store->enqueue(Task::create('send-welcome-email', ['memberId' => 42], group: 'member-42'));
 $connection->query('ROLLBACK');
-assert($queue->fetchGroup('member-42')->count() === 0);
+assert($store->fetchGroup('member-42')->count() === 0);
 ```
 
 ## Reading and cancelling tasks
-`fetch()` returns a task by its ID, as it is now (throwing `ExceptionTaskNotFound` once it's gone), and `fetchGroup()`
-the tasks still in a group. `delete()` cancels a task as if it had failed: the tasks depending on it follow their
-`DependencyFailurePolicy`, and those removed with it are returned.
+A store's `fetch()` returns a task by its ID, as it is now (throwing `ExceptionTaskNotFound` once it's gone), and
+`fetchGroup()` the tasks still in a group, whatever their queues. `delete()` cancels a task as if it had failed: the
+tasks depending on it follow their `DependencyFailurePolicy`, and those removed with it are returned.
 
 ```php
-$report = $queue->enqueue(Task::create('build-report', [], group: 'monthly'))->first();
-assert($queue->fetch($report->getId())->getStatus() === TaskStatus::WAITING);
-$removed = $queue->delete($report);
-assert($removed->count() === 0 && $queue->fetchGroup('monthly')->count() === 0);
+use Programster\PgsqlTaskQueue\Enums\TaskStatus;
+use Programster\PgsqlTaskQueue\Task;
+
+// $store is your TaskStore.
+$report = $store->enqueue(Task::create('build-report', [], group: 'monthly'))->first();
+assert($store->fetch($report->getId())->getStatus() === TaskStatus::WAITING);
+$removed = $store->delete($report);
+assert($removed->count() === 0 && $store->fetchGroup('monthly')->count() === 0);
 ```
 
 ## Changing a task's priority
@@ -63,17 +75,22 @@ and enqueueing it again instead would give it a new ID and put it at the back. I
 `Task` is readonly, so the one given still has its old priority.
 
 ```php
+use Programster\PgsqlTaskQueue\Exceptions\ExceptionTaskAlreadyRunning;
+use Programster\PgsqlTaskQueue\Exceptions\ExceptionTaskNotFound;
+use Programster\PgsqlTaskQueue\Task;
+
+// $store is your TaskStore.
 $free = 0;
 $paid = 10;
-$queue->enqueue(Task::create('transcribe', ['memberId' => 7, 'meetingId' => 1], priority: $free));
-$queue->enqueue(Task::create('transcribe', ['memberId' => 8, 'meetingId' => 2], priority: $paid));
+$store->enqueue(Task::create('transcribe', ['memberId' => 7, 'meetingId' => 1], priority: $free));
+$store->enqueue(Task::create('transcribe', ['memberId' => 8, 'meetingId' => 2], priority: $paid));
 
 // Member 7 subscribes, so their tasks that are still waiting move up, ahead of member 8's, which is newer.
-foreach ($queue->fetchWithData('transcribe', ['memberId' => 7]) as $task)
+foreach ($store->fetchWithData('transcribe', ['memberId' => 7]) as $task)
 {
     try
     {
-        $queue->reprioritise($task, $paid);
+        $store->reprioritise($task, $paid);
     }
     catch (ExceptionTaskAlreadyRunning | ExceptionTaskNotFound)
     {
@@ -81,7 +98,7 @@ foreach ($queue->fetchWithData('transcribe', ['memberId' => 7]) as $task)
     }
 }
 
-assert($queue->fetchWithData('transcribe', ['memberId' => 7])->first()->getPriority() === $paid);
+assert($store->fetchWithData('transcribe', ['memberId' => 7])->first()->getPriority() === $paid);
 ```
 
 A task that a worker has already taken can't be reprioritised: it throws `ExceptionTaskAlreadyRunning`, and changes
@@ -100,11 +117,14 @@ so `12` doesn't match `"12"`), and nested objects and lists only need to contain
 avoiding duplicates, e.g. not queueing a reminder that's already waiting:
 
 ```php
+use Programster\PgsqlTaskQueue\Task;
+
+// $store is your TaskStore.
 $reminder = ['memberId' => 42, 'template' => 'renewal'];
-$queue->enqueue(Task::create('send-reminder', $reminder));
-$isWaiting = !$queue->fetchWithData('send-reminder', ['memberId' => 42])->isEmpty();
+$store->enqueue(Task::create('send-reminder', $reminder));
+$isWaiting = !$store->fetchWithData('send-reminder', ['memberId' => 42])->isEmpty();
 assert($isWaiting);
-assert($queue->fetchWithData('send-reminder', [])->count() === 1); // Every task of the type.
+assert($store->fetchWithData('send-reminder', [])->count() === 1); // Every task of the type.
 ```
 
 Checking and then enqueueing aren't one atomic step, so if several processes could queue the same thing at once, make

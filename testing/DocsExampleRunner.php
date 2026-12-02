@@ -4,7 +4,9 @@
  * Turns a document's examples into a script and runs it, so the docs can't drift from what the code does:
  *
  * - its php code blocks run in order, as one script, in a separate PHP process (so each document can declare its own
- *   classes), with a use statement added for every class in the package.
+ *   classes). Each block runs in a namespace block of its own, so it only has the use statements it gives itself, and
+ *   one that's missing fails the test, as it would for a reader who copied the example. Variables carry over from
+ *   one block to the next, as an example can say that it uses one from above.
  *
  * - a php block whose first line is "// Throws SomeException" must throw that exception (which can be given by its
  *   short name, for the package's own exceptions).
@@ -59,7 +61,8 @@ final readonly class DocsExampleRunner
         }
 
         file_put_contents($scriptPath, $script);
-        $command = escapeshellarg(PHP_BINARY) . ' -d zend.assertions=1 -d assert.exception=1 '
+
+        $command = escapeshellarg(PHP_BINARY) . ' --define zend.assertions=1 --define assert.exception=1 '
             . escapeshellarg($scriptPath) . ' 2>&1';
 
         exec($command, $outputLines, $exitCode);
@@ -95,21 +98,24 @@ final readonly class DocsExampleRunner
 
 
     /**
-     * Build the script for a document's examples.
+     * Build the script for a document's examples, with each block in a global namespace block of its own, so each has
+     * only the use statements it gives itself.
+     *
      * @param list<string> $blocks - the php code blocks.
+     *
      * @return string
      */
     private function buildScript(array $blocks): string
     {
-        $packageUses = $this->getPackageUseStatements();
-        $script = "<?php\n\nrequire_once(" . var_export($this->m_repositoryDirectory . '/vendor/autoload.php', true)
-            . ");\n\n" . implode("\n", $packageUses) . "\n\n"
+        $autoloader = var_export($this->m_repositoryDirectory . '/vendor/autoload.php', true);
+
+        $script = "<?php\n\nnamespace\n{\nrequire_once({$autoloader});\n"
             . "\\Programster\\PgsqlTaskQueue\\Testing\\TestDatabase::get()"
-            . "->query('DROP SCHEMA IF EXISTS task_queue CASCADE');\n\n";
+            . "->query('DROP SCHEMA IF EXISTS task_queue CASCADE');\n}\n\n";
 
         foreach ($blocks as $block)
         {
-            $script .= $this->prepareBlock($block, $packageUses) . "\n\n";
+            $script .= "namespace\n{\n" . $this->prepareBlock($block) . "\n}\n\n";
         }
 
         return $script;
@@ -117,31 +123,34 @@ final readonly class DocsExampleRunner
 
 
     /**
-     * Prepare one block to go in the script: remove what the script already has (the opening tag, the autoloader and
-     * the package's use statements), connect to the test database, and if it should throw, check that it does.
+     * Prepare one block to go in the script: remove what the script already has (the opening tag and the autoloader),
+     * move its use statements to the top (as the check below wraps the rest), connect to the test database, and if it
+     * should throw, check that it does.
      *
      * @param string $block - the block's code.
      *
-     * @param list<string> $packageUses - the use statements the script already has.
-     *
      * @return string
      */
-    private function prepareBlock(string $block, array $packageUses): string
+    private function prepareBlock(string $block): string
     {
+        $useLines = [];
         $keptLines = [];
 
         foreach (explode("\n", $block) as $line)
         {
             $isOpeningTag = (trim($line) === '<?php');
             $isAutoloader = str_contains($line, 'vendor/autoload.php');
-            $isPackageUse = in_array(trim($line), $packageUses, true);
 
             if (preg_match('#^(\s*)(\$\w+) = PgSqlConnection::create\(#', $line, $matches) === 1)
             {
                 $connect = '\\Programster\\PgsqlTaskQueue\\Testing\\TestDatabase::connect()';
                 $keptLines[] = "{$matches[1]}{$matches[2]} = {$connect};";
             }
-            elseif (!$isOpeningTag && !$isAutoloader && !$isPackageUse)
+            elseif (preg_match('#^use [^(]#', $line) === 1)
+            {
+                $useLines[] = $line;
+            }
+            elseif (!$isOpeningTag && !$isAutoloader)
             {
                 $keptLines[] = $line;
             }
@@ -161,41 +170,6 @@ final readonly class DocsExampleRunner
                 . "if (!\$threw) { throw new \\Exception('Expected ' . {$exception} . ' to be thrown.'); }";
         }
 
-        return $code;
-    }
-
-
-    /**
-     * Get a use statement for every class, interface, trait and enum in the package's src/ folder, apart from the
-     * internal ones.
-     *
-     * @return list<string>
-     */
-    private function getPackageUseStatements(): array
-    {
-        $directory = new \RecursiveDirectoryIterator($this->m_repositoryDirectory . '/src');
-        $uses = [];
-
-        foreach (new \RecursiveIteratorIterator($directory) as $file)
-        {
-            if (!($file instanceof \SplFileInfo))
-            {
-                throw new \Exception("Couldn't list the package's classes in its src/ folder.");
-            }
-
-            $relativePath = substr($file->getPathname(), strlen($this->m_repositoryDirectory . '/src/'));
-            $isPhp = str_ends_with($relativePath, '.php');
-            $isInternal = str_starts_with($relativePath, 'Internal/');
-            $isMigration = str_starts_with($relativePath, 'migrations/');
-
-            if ($isPhp && !$isInternal && !$isMigration)
-            {
-                $className = str_replace('/', '\\', substr($relativePath, 0, -strlen('.php')));
-                $uses[] = "use Programster\\PgsqlTaskQueue\\{$className};";
-            }
-        }
-
-        sort($uses);
-        return $uses;
+        return implode("\n", $useLines) . "\n" . $code;
     }
 }

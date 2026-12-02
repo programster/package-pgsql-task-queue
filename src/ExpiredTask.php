@@ -6,13 +6,16 @@
  * without it (DependencyFailurePolicy::REMOVE). Those that could continue (CONTINUE) were left in the queue, to run.
  *
  * Given by ExceptionTasksExpired. The task and its dependents can be re-enqueued together, as they are
- * (TaskQueue::enqueue($expired->getTask(), ...$expired->getDependents())), with their links kept, if it's safe to run
+ * (TaskStore::enqueue($expired->getTask(), ...$expired->getDependents())), with their links kept, if it's safe to run
  * the task again, as it may have been partly done.
  */
 
 declare(strict_types = 1);
 
 namespace Programster\PgsqlTaskQueue;
+
+
+use Programster\PgsqlTaskQueue\Collections\TaskCollection;
 
 
 final readonly class ExpiredTask

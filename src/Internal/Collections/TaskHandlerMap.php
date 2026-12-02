@@ -8,7 +8,7 @@
 
 declare(strict_types = 1);
 
-namespace Programster\PgsqlTaskQueue\Internal;
+namespace Programster\PgsqlTaskQueue\Internal\Collections;
 
 
 use Programster\Collections\AbstractReadonlyMap;

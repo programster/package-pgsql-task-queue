@@ -12,7 +12,8 @@ require_once(__DIR__ . '/../vendor/autoload.php');
 
 use Programster\PgsqlTaskQueue\Exceptions\ExceptionTaskFailed;
 use Programster\PgsqlTaskQueue\Exceptions\ExceptionTasksExpired;
-use Programster\PgsqlTaskQueue\TaskQueue;
+use Programster\PgsqlTaskQueue\Collections\TaskQueueCollection;
+use Programster\PgsqlTaskQueue\TaskStore;
 use Programster\PgsqlTaskQueue\Testing\TestDatabase;
 use Programster\PgsqlTaskQueue\Testing\TestHandler;
 use Programster\PgsqlTaskQueue\Worker;
@@ -20,8 +21,9 @@ use Programster\PgsqlTaskQueue\Worker;
 $group = (string)($argv[1] ?? '');
 $waitSeconds = (float)($argv[2] ?? 1);
 $connection = TestDatabase::connect();
-$queue = new TaskQueue($connection, null, TestDatabase::SCHEMA);
-$worker = new Worker($queue, ['tests'], new TestHandler($connection, (string)getmypid()));
+$store = TaskStore::getInstance($connection, null, TestDatabase::SCHEMA);
+$queues = new TaskQueueCollection($store->getDefaultQueue());
+$worker = new Worker($queues, new TestHandler($connection, (string)getmypid()));
 $shouldStop = false;
 
 $stop = function () use (&$shouldStop) : void {
@@ -31,7 +33,7 @@ $stop = function () use (&$shouldStop) : void {
 pcntl_async_signals(true);
 pcntl_signal(SIGTERM, $stop);
 
-while (!$shouldStop && $queue->fetchGroup($group)->count() > 0)
+while (!$shouldStop && $store->fetchGroup($group)->count() > 0)
 {
     try
     {

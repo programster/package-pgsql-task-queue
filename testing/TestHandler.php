@@ -17,10 +17,11 @@ namespace Programster\PgsqlTaskQueue\Testing;
 
 
 use Programster\PgsqlLib\PgSqlConnection;
-use Programster\PgsqlTaskQueue\DependencyFailurePolicy;
+use Programster\PgsqlTaskQueue\Enums\DependencyFailurePolicy;
 use Programster\PgsqlTaskQueue\Task;
-use Programster\PgsqlTaskQueue\TaskCollection;
-use Programster\PgsqlTaskQueue\TaskIdCollection;
+use Programster\PgsqlTaskQueue\Collections\TaskCollection;
+use Programster\PgsqlTaskQueue\Collections\TaskIdCollection;
+use Programster\PgsqlTaskQueue\TaskQueue;
 use Programster\PgsqlTaskQueue\TaskHandlerInterface;
 
 
@@ -47,28 +48,17 @@ final class TestHandler implements TaskHandlerInterface
 
 
     /**
-     * Create a test task, in the "tests" queue unless it's given another.
-     *
+     * Create a test task, in the default queue of the store it's enqueued in, unless it's given another.
      * @param string $label - what the tests know it by.
-     *
      * @param string $behaviour - what its handler does (see above).
-     *
      * @param TaskCollection|TaskIdCollection $dependsOn - the tasks it depends on, or their IDs.
-     *
      * @param DependencyFailurePolicy $onDependencyFailure
-     *
      * @param int $priority
-     *
      * @param string|null $group
-     *
-     * @param \DateTimeImmutable|null $notBefore
-     *
+     * @param int $notBefore - a Unix timestamp, or 0 for straight away.
      * @param int $leaseSeconds
-     *
-     * @param string $queue
-     *
+     * @param TaskQueue|null $queue - its queue, or null for the default one.
      * @param int $sleepMs - how long "record" takes.
-     *
      * @return Task
      */
     public static function createTask(
@@ -78,9 +68,9 @@ final class TestHandler implements TaskHandlerInterface
         DependencyFailurePolicy $onDependencyFailure = DependencyFailurePolicy::REMOVE,
         int $priority = 0,
         ?string $group = null,
-        ?\DateTimeImmutable $notBefore = null,
+        int $notBefore = 0,
         int $leaseSeconds = 300,
-        string $queue = 'tests',
+        ?TaskQueue $queue = null,
         int $sleepMs = 0
     ) : Task
     {
@@ -148,16 +138,23 @@ final class TestHandler implements TaskHandlerInterface
     /**
      * Record when the task started and finished, in public.test_run, by the database's clock, so tasks run by
      * different processes can be compared.
+     *
      * @param string $label
+     *
      * @param int $sleepMs - how long to take.
      */
     private function record(string $label, int $sleepMs) : void
     {
-        $insert = 'INSERT INTO public.test_run (label, worker, started_at)'
-            . ' VALUES ($1, $2, clock_timestamp()) RETURNING id';
+        $insert = <<<'SQL'
+            INSERT INTO public.test_run (label, worker, started_at)
+            VALUES ($1, $2, extract(epoch FROM clock_timestamp()))
+            RETURNING id
+            SQL;
+
         $id = (int)pg_fetch_result($this->m_connection->query($insert, [$label, $this->m_worker]), 0, 0);
         usleep($sleepMs * 1000);
-        $this->m_connection->query('UPDATE public.test_run SET finished_at = clock_timestamp() WHERE id = $1', [$id]);
+        $finish = 'UPDATE public.test_run SET finished_at = extract(epoch FROM clock_timestamp()) WHERE id = $1';
+        $this->m_connection->query($finish, [$id]);
     }
 
 

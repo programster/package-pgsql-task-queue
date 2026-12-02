@@ -6,12 +6,12 @@
 # or the last lines of output if it failed without listing any (e.g. a fatal error, or a PHPStan error).
 # Usage: testing/github-annotations.sh <title> <file with the test output> <the tests' exit code>
 
-set -u
+set -o nounset
 
 TITLE="$1"
 OUTPUT_FILE="$2"
 STATUS="$3"
-WORK_DIR="$(mktemp -d)"
+WORK_DIR="$(mktemp --directory)"
 ESCAPE="$(printf '\033')"
 
 
@@ -22,32 +22,32 @@ encodeForAnnotation() {
 
 
 # Remove any colours.
-sed -e "s/${ESCAPE}\[[0-9;]*m//g" "${OUTPUT_FILE}" > "${WORK_DIR}/clean.txt"
+sed --expression "s/${ESCAPE}\[[0-9;]*m//g" "${OUTPUT_FILE}" > "${WORK_DIR}/clean.txt"
 
 # Each version's tests, any lint failures, PHPStan's result, and the overall result.
-RESULTS_PATTERN="^PHP [0-9.]+, PostgreSQL [^:]+: [0-9]+ passed|^lint failures: [1-9]|\[OK\] No errors|Found [0-9]+ error"
-RESULTS_PATTERN="${RESULTS_PATTERN}|^All passed|^FAILED"
-RESULTS="$(grep -E "${RESULTS_PATTERN}" "${WORK_DIR}/clean.txt" | encodeForAnnotation)"
+RESULTS_PATTERN="^PHP [0-9.]+, PostgreSQL [^:]+: [0-9]+ passed|^lint failures: [1-9]"
+RESULTS_PATTERN="${RESULTS_PATTERN}|\[OK\] No errors|Found [0-9]+ error|^All passed|^FAILED"
+RESULTS="$(grep --extended-regexp "${RESULTS_PATTERN}" "${WORK_DIR}/clean.txt" | encodeForAnnotation)"
 
 echo "::notice title=${TITLE} results::${RESULTS:-no results were found}"
 
 # Each failed test is listed under its PHP or PostgreSQL version's heading, so keep the version with it.
 HEADING_AWK='/^################ (PHP|PostgreSQL) / { version = $2 " " $3 ": " }'
 awk "${HEADING_AWK}"' /^  FAIL / { sub(/^  FAIL /, ""); print version $0 }' \
-    "${WORK_DIR}/clean.txt" | sort -u > "${WORK_DIR}/failures.txt"
+    "${WORK_DIR}/clean.txt" | sort --unique > "${WORK_DIR}/failures.txt"
 
-TOTAL="$(wc -l < "${WORK_DIR}/failures.txt" | tr -d ' ')"
+TOTAL="$(wc --lines < "${WORK_DIR}/failures.txt" | tr --delete ' ')"
 
 if [ "${TOTAL}" -gt 0 ]; then
     PER_GROUP="$(( (TOTAL + 8) / 9 ))"
-    split -l "${PER_GROUP}" "${WORK_DIR}/failures.txt" "${WORK_DIR}/failure-group-"
+    split --lines="${PER_GROUP}" "${WORK_DIR}/failures.txt" "${WORK_DIR}/failure-group-"
 
     for GROUP in "${WORK_DIR}"/failure-group-*; do
         echo "::error title=${TITLE} failures::$(encodeForAnnotation < "${GROUP}")"
     done
 elif [ "${STATUS}" -ne 0 ]; then
-    LAST_LINES="$(tail -n 30 "${WORK_DIR}/clean.txt" | encodeForAnnotation)"
+    LAST_LINES="$(tail --lines=30 "${WORK_DIR}/clean.txt" | encodeForAnnotation)"
     echo "::error title=${TITLE} failed without listing a test::${LAST_LINES}"
 fi
 
-rm -rf "${WORK_DIR}"
+rm --recursive --force "${WORK_DIR}"

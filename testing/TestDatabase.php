@@ -12,6 +12,8 @@ namespace Programster\PgsqlTaskQueue\Testing;
 
 
 use Programster\PgsqlLib\PgSqlConnection;
+use Programster\PgsqlTaskQueue\TaskStore;
+use Psr\Clock\ClockInterface;
 
 
 final readonly class TestDatabase
@@ -59,6 +61,20 @@ final readonly class TestDatabase
         }
 
         return $connection;
+    }
+
+
+    /**
+     * Get a store of the test schema on a connection of its own, as there's one store for each connection, and each
+     * test gives its store its own clock.
+     *
+     * @param ClockInterface|null $clock - its clock, or null for the system clock.
+     *
+     * @return TaskStore
+     */
+    public static function createStore(?ClockInterface $clock = null) : TaskStore
+    {
+        return TaskStore::getInstance(self::connect(), $clock, self::SCHEMA);
     }
 
 

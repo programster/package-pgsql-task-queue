@@ -4,13 +4,14 @@
  * Runs the smoke tests in testing/tests/ against a throwaway PostgreSQL database (see TestDatabase), after creating
  * the queue's tables in the task_queue_test schema from scratch. This is used by run-all-php-versions.sh and
  * run-all-postgresql-versions.sh, but it can also be run directly:
- * TEST_DB_HOST=... TEST_DB_NAME=... TEST_DB_USER=... TEST_DB_PASSWORD=... php -d zend.assertions=1 testing/main.php
+ * TEST_DB_HOST=... TEST_DB_NAME=... TEST_DB_USER=... TEST_DB_PASSWORD=... \
+ *     php --define zend.assertions=1 testing/main.php
  * Exits with 0 if everything passed, or 1 if anything failed.
  */
 
 require_once(__DIR__ . '/../vendor/autoload.php');
 
-use Programster\PgsqlTaskQueue\TaskQueue;
+use Programster\PgsqlTaskQueue\TaskStore;
 use Programster\PgsqlTaskQueue\Testing\SmokeTest;
 use Programster\PgsqlTaskQueue\Testing\TestDatabase;
 
@@ -20,7 +21,8 @@ use Programster\PgsqlTaskQueue\Testing\TestDatabase;
 # changed in php.ini or on the command line.
 if (ini_get('zend.assertions') !== '1' && @ini_set('zend.assertions', '1') === false)
 {
-    echo "zend.assertions must be 1 for the tests to check anything. Run: php -d zend.assertions=1 " . __FILE__ . "\n";
+    $command = "php --define zend.assertions=1 " . __FILE__;
+    echo "zend.assertions must be 1 for the tests to check anything. Run: {$command}\n";
     exit(1);
 }
 
@@ -28,7 +30,7 @@ ini_set('assert.exception', '1');
 $database = TestDatabase::get();
 $schema = TestDatabase::SCHEMA;
 $database->query("DROP SCHEMA IF EXISTS {$schema} CASCADE");
-TaskQueue::createTables($database, $schema);
+TaskStore::createTables($database, $schema);
 
 $createTestRunTable = <<<'SQL'
     DROP TABLE IF EXISTS public.test_run;
@@ -37,8 +39,9 @@ $createTestRunTable = <<<'SQL'
         id SERIAL PRIMARY KEY,
         label TEXT NOT NULL,
         worker TEXT NOT NULL,
-        started_at TIMESTAMPTZ NOT NULL,
-        finished_at TIMESTAMPTZ NULL
+        -- Unix timestamps, with the fraction of a second, to tell whether tasks ran at the same time.
+        started_at DOUBLE PRECISION NOT NULL,
+        finished_at DOUBLE PRECISION NULL
     );
     SQL;
 

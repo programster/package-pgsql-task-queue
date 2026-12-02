@@ -14,17 +14,6 @@ namespace Programster\PgsqlTaskQueue\Internal;
 final readonly class SqlValues
 {
     /**
-     * Convert a time to a timestamptz, keeping its microseconds and offset.
-     * @param \DateTimeInterface $time
-     * @return string
-     */
-    public static function formatTimestamp(\DateTimeInterface $time) : string
-    {
-        return $time->format('Y-m-d H:i:s.uP');
-    }
-
-
-    /**
      * Convert strings to a text[] literal, e.g. {"a","b \"c\""}.
      * @param list<string> $values
      * @return string

@@ -5,14 +5,16 @@
  * the dependency policies, re-enqueueing what failed, expired and extended leases, and what a worker rejects.
  */
 
-use Programster\PgsqlTaskQueue\DependencyFailurePolicy;
+use Programster\PgsqlTaskQueue\Enums\DependencyFailurePolicy;
 use Programster\PgsqlTaskQueue\Exceptions\ExceptionTaskFailed;
 use Programster\PgsqlTaskQueue\Exceptions\ExceptionTaskNotFound;
 use Programster\PgsqlTaskQueue\Exceptions\ExceptionTasksExpired;
 use Programster\PgsqlTaskQueue\Task;
-use Programster\PgsqlTaskQueue\TaskCollection;
-use Programster\PgsqlTaskQueue\TaskQueue;
-use Programster\PgsqlTaskQueue\TaskStatus;
+use Programster\PgsqlTaskQueue\Collections\TaskCollection;
+use Programster\PgsqlTaskQueue\Collections\TaskQueueCollection;
+use Programster\PgsqlTaskQueue\TaskStore;
+use Programster\PgsqlTaskQueue\Enums\TaskStatus;
+use Programster\PgsqlTaskQueue\Testing\CallbackHandler;
 use Programster\PgsqlTaskQueue\Testing\FakeClock;
 use Programster\PgsqlTaskQueue\Testing\SmokeTest;
 use Programster\PgsqlTaskQueue\Testing\TestDatabase;
@@ -54,16 +56,16 @@ $getLabel = function (Task $task) : string {
 $runsInOrder = function () : void {
     $clock = new FakeClock();
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), $clock, TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore($clock);
     $a = TestHandler::createTask('a');
     $b = TestHandler::createTask('b', priority: 10);
     $c = TestHandler::createTask('c', dependsOn: new TaskCollection($a, $b));
-    $later = TestHandler::createTask('later', notBefore: $clock->now()->modify('+1 hour'));
-    $elsewhere = TestHandler::createTask('elsewhere', queue: 'other');
-    $otherType = Task::create('other-type', [], 'tests');
-    $queue->enqueue($c, $a, $b, $later, $elsewhere, $otherType);
+    $later = TestHandler::createTask('later', notBefore: $clock->now()->getTimestamp() + 3600);
+    $elsewhere = TestHandler::createTask('elsewhere', queue: $store->getQueue('other'));
+    $otherType = Task::create('other-type', []);
+    $store->enqueue($c, $a, $b, $later, $elsewhere, $otherType);
     $handler = new TestHandler(TestDatabase::get());
-    $worker = new Worker($queue, ['tests'], $handler);
+    $worker = new Worker(new TaskQueueCollection($store->getDefaultQueue()), $handler);
 
     SmokeTest::assertSame([], workerTestRunAll($worker), "the failures");
     SmokeTest::assertSame(['b', 'a', 'c'], $handler->getHandled(), "what ran, in order: priority, then oldest");
@@ -79,7 +81,7 @@ $smoke->run("worker: runs each task once its dependencies have finished, by prio
 
 $failurePolicies = function () use ($getLabel) : void {
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), new FakeClock(), TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore(new FakeClock());
     $fails = TestHandler::createTask('fails', 'fail');
     $removed = TestHandler::createTask('removed', dependsOn: new TaskCollection($fails));
     $removedToo = TestHandler::createTask('removed too', dependsOn: new TaskCollection($removed));
@@ -96,9 +98,9 @@ $failurePolicies = function () use ($getLabel) : void {
         onDependencyFailure: DependencyFailurePolicy::CONTINUE
     );
 
-    $queue->enqueue($fails, $removed, $removedToo, $continues, $afterRemoved);
+    $store->enqueue($fails, $removed, $removedToo, $continues, $afterRemoved);
     $handler = new TestHandler(TestDatabase::get());
-    $failures = workerTestRunAll(new Worker($queue, ['tests'], $handler));
+    $failures = workerTestRunAll(new Worker(new TaskQueueCollection($store->getDefaultQueue()), $handler));
 
     SmokeTest::assertSame(1, count($failures), "the failures");
     $failure = $failures[0];
@@ -113,16 +115,16 @@ $smoke->run("worker: a failure removes REMOVE dependents (in turn), and releases
 
 $reEnqueue = function () use ($getLabel) : void {
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), new FakeClock(), TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore(new FakeClock());
     $flaky = TestHandler::createTask('flaky', 'fail');
     $dependent = TestHandler::createTask('dependent', dependsOn: new TaskCollection($flaky));
     $dependentToo = TestHandler::createTask('dependent too', dependsOn: new TaskCollection($dependent));
-    $queue->enqueue($flaky, $dependent, $dependentToo);
-    $worker = new Worker($queue, ['tests'], new TestHandler(TestDatabase::get()));
+    $store->enqueue($flaky, $dependent, $dependentToo);
+    $worker = new Worker(new TaskQueueCollection($store->getDefaultQueue()), new TestHandler(TestDatabase::get()));
     $failure = workerTestRunAll($worker)[0];
 
     // Put back as they were, given in any order, with the links among them kept, to their new IDs.
-    $again = $queue->enqueue(...[...$failure->getDependents()->toArray(), $failure->getTask()]);
+    $again = $store->enqueue(...[...$failure->getDependents()->toArray(), $failure->getTask()]);
     [$againDependent, $againDependentToo, $againFlaky] = $again->toArray();
     assert($againFlaky->getId() !== $failure->getTask()->getId(), "It's added afresh, with a new ID.");
     $link = $againDependent->getDependsOnIds()->toArray();
@@ -138,8 +140,8 @@ $reEnqueue = function () use ($getLabel) : void {
     SmokeTest::assertSame(['dependent', 'dependent too'], $removed, "those removed the second time");
 
     // Re-enqueueing a dependent without the task it waited for, which is gone, is rejected.
-    $enqueueAlone = function () use ($queue, $failures) : void {
-        $queue->enqueue($failures[0]->getDependents()->first());
+    $enqueueAlone = function () use ($store, $failures) : void {
+        $store->enqueue($failures[0]->getDependents()->first());
     };
 
     SmokeTest::expectException(ExceptionTaskNotFound::class, $enqueueAlone);
@@ -150,7 +152,7 @@ $smoke->run("worker: what failed can be re-enqueued as it is, with its dependent
 $expiredLeases = function () use ($getLabel) : void {
     $clock = new FakeClock();
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), $clock, TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore($clock);
     $slow = TestHandler::createTask('slow', leaseSeconds: 60);
     $dependent = TestHandler::createTask('dependent', dependsOn: new TaskCollection($slow));
     $dependentToo = TestHandler::createTask('dependent too', dependsOn: new TaskCollection($dependent));
@@ -162,25 +164,25 @@ $expiredLeases = function () use ($getLabel) : void {
     );
 
     $alsoSlow = TestHandler::createTask('also slow', leaseSeconds: 60);
-    $added = $queue->enqueue($slow, $dependent, $dependentToo, $continues, $alsoSlow);
+    $added = $store->enqueue($slow, $dependent, $dependentToo, $continues, $alsoSlow);
 
     // As if two workers claimed them and stopped, without saying how they went.
-    $store = $queue->getStore();
-    $claimed = $store->claimNext(['tests'], [TestHandler::TYPE], 'gone');
+    $tables = $store->getTaskTable();
+    $claimed = $tables->claimNext([TaskStore::DEFAULT_QUEUE], [TestHandler::TYPE], 'gone');
     SmokeTest::assertSame(1, $claimed->count(), "the tasks claimed");
-    $slowTask = $claimed->first();
+    $slowTask = $claimed->first()->getTask();
     SmokeTest::assertSame($added->first()->getId(), $slowTask->getId(), "the task claimed");
-    $alsoSlowTask = $store->claimNext(['tests'], [TestHandler::TYPE], 'gone too')->first();
+    $alsoSlowTask = $tables->claimNext([TaskStore::DEFAULT_QUEUE], [TestHandler::TYPE], 'gone too')->first()->getTask();
     SmokeTest::assertSame('also slow', $getLabel($alsoSlowTask), "the second task claimed");
-    SmokeTest::assertSame(TaskStatus::RUNNING, $queue->fetch($slowTask->getId())->getStatus(), "its status");
+    SmokeTest::assertSame(TaskStatus::RUNNING, $store->fetch($slowTask->getId())->getStatus(), "its status");
 
     // Extending a lease keeps it going.
     $clock->advance(50);
-    $queue->extendLease($slowTask, 600);
-    $queue->extendLease($alsoSlowTask, 600);
+    $slowTask->extendLease(600);
+    $alsoSlowTask->extendLease(600);
     $clock->advance(500);
     $handler = new TestHandler(TestDatabase::get());
-    $worker = new Worker($queue, ['tests'], $handler);
+    $worker = new Worker(new TaskQueueCollection($store->getDefaultQueue()), $handler);
     SmokeTest::assertSame(false, $worker->runNext(), "whether there was anything to run, within the leases");
 
     // Once they've run out, both are removed with their dependents, and thrown together.
@@ -210,12 +212,12 @@ $expiredLeases = function () use ($getLabel) : void {
 
     // They can be put back as they were, with their links kept.
     $first = $expiry->getExpiredTasks()->get(0);
-    $again = $queue->enqueue($first->getTask(), ...$first->getDependents()->toArray());
+    $again = $store->enqueue($first->getTask(), ...$first->getDependents()->toArray());
     $link = $again->get(1)->getDependsOnIds()->toArray();
     SmokeTest::assertSame([$again->get(0)->getId()], $link, "the dependent's link");
 
-    $extendGone = function () use ($queue, $slowTask) : void {
-        $queue->extendLease($slowTask, 60);
+    $extendGone = function () use ($slowTask) : void {
+        $slowTask->extendLease(60);
     };
 
     SmokeTest::expectException(ExceptionTaskNotFound::class, $extendGone);
@@ -225,31 +227,49 @@ $smoke->run("worker: tasks whose leases ran out are removed with their dependent
 
 $badWorkers = function () : void {
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), new FakeClock(), TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore(new FakeClock());
+    $otherStore = TestDatabase::createStore(new FakeClock());
     $handler = new TestHandler(TestDatabase::get());
+    $emails = $store->getQueue('emails');
 
-    $badQueues = [[], [''], [' '], [1]];
+    $badQueues = [
+        "at least one queue" => new TaskQueueCollection(),
+        "twice" => new TaskQueueCollection($emails, $store->getQueue('exports'), $store->getQueue('emails')),
+        "same store" => new TaskQueueCollection($emails, $otherStore->getQueue('exports')),
+    ];
 
-    foreach ($badQueues as $queues)
+    foreach ($badQueues as $expectedMessage => $queues)
     {
-        $create = function () use ($queue, $queues, $handler) : void {
-            new Worker($queue, $queues, $handler);
+        $create = function () use ($queues, $handler) : void {
+            new Worker($queues, $handler);
         };
 
-        SmokeTest::expectException(\InvalidArgumentException::class, $create);
+        SmokeTest::expectException(\InvalidArgumentException::class, $create, $expectedMessage);
     }
 
-    $noHandlers = function () use ($queue) : void {
-        new Worker($queue, ['tests']);
+    $noHandlers = function () use ($emails) : void {
+        new Worker(new TaskQueueCollection($emails));
     };
 
-    SmokeTest::expectException(\InvalidArgumentException::class, $noHandlers);
+    SmokeTest::expectException(\InvalidArgumentException::class, $noHandlers, "at least one handler");
 
-    $twoForAType = function () use ($queue, $handler) : void {
-        new Worker($queue, ['tests'], $handler, new TestHandler(TestDatabase::get()));
+    $twoForAType = function () use ($emails, $handler) : void {
+        new Worker(new TaskQueueCollection($emails), $handler, new TestHandler(TestDatabase::get()));
     };
 
     SmokeTest::expectException(\InvalidArgumentException::class, $twoForAType, "Two handlers");
+
+    foreach (['send email', '_sendEmail', '', str_repeat('t', 201)] as $badType)
+    {
+        $doNothing = function (Task $task) : void {
+        };
+
+        $badHandler = function () use ($emails, $badType, $doNothing) : void {
+            new Worker(new TaskQueueCollection($emails), new CallbackHandler($badType, $doNothing));
+        };
+
+        SmokeTest::expectException(\InvalidArgumentException::class, $badHandler, "A task's type must be");
+    }
 };
 
-$smoke->run("worker: one needs queues and handlers, and one handler for each type", $badWorkers);
+$smoke->run("worker: one needs queues from one store, each once, and one valid handler for each type", $badWorkers);

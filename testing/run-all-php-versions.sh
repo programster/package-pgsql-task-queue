@@ -12,33 +12,33 @@
 # Requires Docker, and "composer install" to have been run. Set TASK_QUEUE_TEST_ONLY to run only the tests whose name
 # contains it. Exits with 0 if every version passed, or 1 if any failed.
 
-set -u
+set -o nounset
 source "$(dirname "${BASH_SOURCE[0]}")/docker-helpers.sh"
 
-SUPPORTED_VERSIONS="8.2 8.3 8.4 8.5"
+SUPPORTED_VERSIONS="8.3 8.4 8.5"
 POSTGRESQL_VERSION=18
-rebuild=0
-versions=""
+REBUILD=0
+VERSIONS=""
 
-for arg in "$@"
+for ARG in "$@"
 do
-    if [ "$arg" = "--rebuild" ]
+    if [ "$ARG" = "--rebuild" ]
     then
-        rebuild=1
+        REBUILD=1
     else
-        versions="$versions $arg"
+        VERSIONS="$VERSIONS $ARG"
     fi
 done
 
-if [ -z "$versions" ]
+if [ -z "$VERSIONS" ]
 then
-    versions=$SUPPORTED_VERSIONS
+    VERSIONS=$SUPPORTED_VERSIONS
 fi
 
 requireVendor
 trap cleanUp EXIT
-failedVersions=""
-phpstanFailed=0
+FAILED_VERSIONS=""
+PHPSTAN_FAILED=0
 
 if ! startDatabase "${POSTGRESQL_VERSION}"
 then
@@ -46,38 +46,38 @@ then
     exit 1
 fi
 
-for version in $versions
+for VERSION in $VERSIONS
 do
     echo
-    echo "################ PHP ${version}"
+    echo "################ PHP ${VERSION}"
 
-    if ! buildPhpImage "$version" "$rebuild"
+    if ! buildPhpImage "$VERSION" "$REBUILD"
     then
-        echo "FAILED to build the image for PHP ${version}"
-        failedVersions="$failedVersions $version"
-    elif ! runTests "$version"
+        echo "FAILED to build the image for PHP ${VERSION}"
+        FAILED_VERSIONS="$FAILED_VERSIONS $VERSION"
+    elif ! runTests "$VERSION"
     then
-        failedVersions="$failedVersions $version"
+        FAILED_VERSIONS="$FAILED_VERSIONS $VERSION"
     fi
 done
 
 # Static analysis only needs to run once. It runs on the lowest version tested, as that is the most likely to differ.
-lowestVersion=$(echo $versions | tr ' ' '\n' | sort -V | head -n 1)
+LOWEST_VERSION=$(echo $VERSIONS | tr ' ' '\n' | sort --version-sort | head --lines=1)
 echo
-echo "################ PHPStan (PHP ${lowestVersion})"
+echo "################ PHPStan (PHP ${LOWEST_VERSION})"
 
-if ! runPhpStan "${lowestVersion}"
+if ! runPhpStan "${LOWEST_VERSION}"
 then
-    phpstanFailed=1
+    PHPSTAN_FAILED=1
 fi
 
 echo
-if [ -z "$failedVersions" ] && [ "$phpstanFailed" -eq 0 ]
+if [ -z "$FAILED_VERSIONS" ] && [ "$PHPSTAN_FAILED" -eq 0 ]
 then
-    echo "All passed:" $versions
+    echo "All passed:" $VERSIONS
     exit 0
 else
-    [ -z "$failedVersions" ] || echo "FAILED on PHP:" $failedVersions
-    [ "$phpstanFailed" -eq 0 ] || echo "FAILED PHPStan"
+    [ -z "$FAILED_VERSIONS" ] || echo "FAILED on PHP:" $FAILED_VERSIONS
+    [ "$PHPSTAN_FAILED" -eq 0 ] || echo "FAILED PHPStan"
     exit 1
 fi

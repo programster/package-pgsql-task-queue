@@ -25,7 +25,7 @@ permissions:
 
 jobs:
     tests:
-        name: Lint, tests and PHPStan on PHP 8.2, 8.3, 8.4 and 8.5, and tests on PostgreSQL 14, 15, 16, 17 and 18
+        name: Lint, tests and PHPStan on PHP 8.3, 8.4 and 8.5, and tests on PostgreSQL 14, 15, 16, 17 and 18
         runs-on: ubuntu-latest
         timeout-minutes: 30
 
@@ -42,16 +42,16 @@ jobs:
                   # GitHub runs bash with -e, which would stop here if the tests failed, so catch the exit code instead.
                   # pipefail (which GitHub also sets) makes it the tests' exit code, rather than tee's.
                   set -o pipefail
-                  status=0
-                  bash testing/run-all-php-versions.sh 2>&1 | tee test-output.txt || status=$?
-                  bash testing/github-annotations.sh "PHP versions" test-output.txt "$status"
-                  exit $status
+                  STATUS=0
+                  bash testing/run-all-php-versions.sh 2>&1 | tee test-output.txt || STATUS=$?
+                  bash testing/github-annotations.sh "PHP versions" test-output.txt "$STATUS"
+                  exit $STATUS
 
             - name: Run the tests on every supported version of PostgreSQL
               if: ${{ !cancelled() }}
               run: |
                   set -o pipefail
-                  status=0
-                  bash testing/run-all-postgresql-versions.sh 2>&1 | tee postgresql-output.txt || status=$?
-                  bash testing/github-annotations.sh "PostgreSQL versions" postgresql-output.txt "$status"
-                  exit $status
+                  STATUS=0
+                  bash testing/run-all-postgresql-versions.sh 2>&1 | tee postgresql-output.txt || STATUS=$?
+                  bash testing/github-annotations.sh "PostgreSQL versions" postgresql-output.txt "$STATUS"
+                  exit $STATUS

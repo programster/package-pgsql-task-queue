@@ -15,7 +15,7 @@
     ],
     "require": {
         "ext-pgsql": "*",
-        "php": "^8.2",
+        "php": "^8.3",
         "programster/collections": "^4.0",
         "programster/pgsql-lib": "^3.2",
         "psr/clock": "^1.0"

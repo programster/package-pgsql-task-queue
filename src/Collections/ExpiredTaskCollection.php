@@ -6,10 +6,11 @@
 
 declare(strict_types = 1);
 
-namespace Programster\PgsqlTaskQueue;
+namespace Programster\PgsqlTaskQueue\Collections;
 
 
 use Programster\Collections\AbstractReadonlyCollection;
+use Programster\PgsqlTaskQueue\ExpiredTask;
 
 
 /**

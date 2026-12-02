@@ -1,9 +1,10 @@
 <?php
 
 /*
- * Thrown by Worker::runNext() when it found tasks whose lease had run out, as their workers must have stopped partway
- * through them (e.g. they were killed). Each has been removed from the queue, with the tasks that depended on it and
- * couldn't continue without it. Those that could continue were left in the queue, to run.
+ * Thrown by Worker::runNext() when it found tasks in its own queues whose lease had run out, as their workers must
+ * have stopped partway through them (e.g. they were killed). Each has been removed from the queue, with the tasks that
+ * depended on it and couldn't continue without it, whichever queues they're in. Those that could continue were left in
+ * the queue, to run.
  *
  * They're all given here (getExpiredTasks()), so the application can log them, check how far they got, or re-enqueue
  * them. Nothing else was claimed or run, so call runNext() again to carry on.
@@ -15,7 +16,7 @@ namespace Programster\PgsqlTaskQueue\Exceptions;
 
 
 use Programster\PgsqlTaskQueue\ExpiredTask;
-use Programster\PgsqlTaskQueue\ExpiredTaskCollection;
+use Programster\PgsqlTaskQueue\Collections\ExpiredTaskCollection;
 
 
 final class ExceptionTasksExpired extends \RuntimeException

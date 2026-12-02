@@ -12,7 +12,7 @@ With Docker, run everything the GitHub workflow runs, after `composer install`:
 testing/run-all-php-versions.sh
 
 # Just some versions, or with the images rebuilt (e.g. for the latest patch releases).
-testing/run-all-php-versions.sh 8.2 8.5
+testing/run-all-php-versions.sh 8.3 8.5
 testing/run-all-php-versions.sh --rebuild
 
 # The tests against every supported version of PostgreSQL, on the lowest supported PHP.
@@ -26,7 +26,8 @@ TASK_QUEUE_TEST_ONLY=worker: testing/run-all-php-versions.sh 8.5
 Or run them directly, against a database of your own:
 
 ```bash
-TEST_DB_HOST=localhost TEST_DB_NAME=test TEST_DB_USER=test TEST_DB_PASSWORD=test php -d zend.assertions=1 testing/main.php
+TEST_DB_HOST=localhost TEST_DB_NAME=test TEST_DB_USER=test TEST_DB_PASSWORD=test \
+    php --define zend.assertions=1 testing/main.php
 ```
 
 A test fails if it throws, fails an `assert()`, or raises any warning, notice or deprecation, and `main.php` refuses

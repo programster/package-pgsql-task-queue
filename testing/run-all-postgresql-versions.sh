@@ -10,12 +10,12 @@
 #
 # Requires Docker, and "composer install" to have been run. Exits with 0 if every version passed, or 1 if any failed.
 
-set -u
+set -o nounset
 source "$(dirname "${BASH_SOURCE[0]}")/docker-helpers.sh"
 
 # PostgreSQL's supported major versions, see https://www.postgresql.org/support/versioning/
 SUPPORTED_VERSIONS=(14 15 16 17 18)
-PHP_VERSION=8.2
+PHP_VERSION=8.3
 
 if [ "$#" -gt 0 ]
 then
@@ -26,7 +26,7 @@ fi
 
 requireVendor
 trap cleanUp EXIT
-failedVersions=()
+FAILED_VERSIONS=()
 
 if ! buildPhpImage "${PHP_VERSION}" 0
 then
@@ -34,27 +34,27 @@ then
     exit 1
 fi
 
-for version in "${VERSIONS[@]}"
+for VERSION in "${VERSIONS[@]}"
 do
     echo
-    echo "################ PostgreSQL ${version}"
+    echo "################ PostgreSQL ${VERSION}"
 
-    if ! startDatabase "${version}"
+    if ! startDatabase "${VERSION}"
     then
-        echo "FAILED to start PostgreSQL ${version}"
-        failedVersions+=("${version}")
+        echo "FAILED to start PostgreSQL ${VERSION}"
+        FAILED_VERSIONS+=("${VERSION}")
     elif ! runTests "${PHP_VERSION}"
     then
-        failedVersions+=("${version}")
+        FAILED_VERSIONS+=("${VERSION}")
     fi
 done
 
 echo
-if [ "${#failedVersions[@]}" -eq 0 ]
+if [ "${#FAILED_VERSIONS[@]}" -eq 0 ]
 then
     echo "All passed: PostgreSQL ${VERSIONS[*]}"
     exit 0
 else
-    echo "FAILED on PostgreSQL: ${failedVersions[*]}"
+    echo "FAILED on PostgreSQL: ${FAILED_VERSIONS[*]}"
     exit 1
 fi

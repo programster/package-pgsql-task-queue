@@ -22,15 +22,16 @@ cleanUp() {
 
 # Build the image for a version of PHP, unless it exists (or $2 is 1, to rebuild it). Returns non-zero if it fails.
 buildPhpImage() {
-    local version="$1"
-    local rebuild="$2"
-    local image="pgsql-task-queue-php${version}-test"
+    local VERSION="$1"
+    local REBUILD="$2"
+    local IMAGE="pgsql-task-queue-php${VERSION}-test"
 
-    if [ "${rebuild}" -eq 1 ] || ! docker image inspect "${image}" > /dev/null 2>&1
+    if [ "${REBUILD}" -eq 1 ] || ! docker image inspect "${IMAGE}" > /dev/null 2>&1
     then
-        echo "building ${image}..."
-        docker build -q --pull --build-arg PHP_VERSION="${version}" -t "${image}" "${TESTING_DIR}/php-versions" \
-            > /dev/null
+        echo "building ${IMAGE}..."
+
+        docker build --quiet --pull --build-arg PHP_VERSION="${VERSION}" --tag "${IMAGE}" \
+            "${TESTING_DIR}/php-versions" > /dev/null
     fi
 }
 
@@ -39,20 +40,21 @@ buildPhpImage() {
 # minute for it to accept queries. pg_isready alone isn't enough, as the image's entrypoint restarts the server once
 # it has set up the database. Returns non-zero if it doesn't start.
 startDatabase() {
-    local version="$1"
-    local attempts=0
+    local VERSION="$1"
+    local ATTEMPTS=0
 
     docker rm --force "${DB_CONTAINER}" > /dev/null 2>&1
     docker network inspect "${NETWORK}" > /dev/null 2>&1 || docker network create --internal "${NETWORK}" > /dev/null
 
     docker run --detach --rm --name "${DB_CONTAINER}" --network "${NETWORK}" \
         --env POSTGRES_USER=test --env POSTGRES_PASSWORD=test --env POSTGRES_DB=test \
-        --tmpfs /var/lib/postgresql "postgres:${version}" > /dev/null || return 1
+        --tmpfs /var/lib/postgresql "postgres:${VERSION}" > /dev/null || return 1
 
-    until docker exec "${DB_CONTAINER}" psql -U test -d test -h 127.0.0.1 -c 'SELECT 1' > /dev/null 2>&1
+    until docker exec "${DB_CONTAINER}" psql --username test --dbname test --host 127.0.0.1 --command 'SELECT 1' \
+        > /dev/null 2>&1
     do
-        attempts="$((attempts + 1))"
-        [ "${attempts}" -lt 60 ] || return 1
+        ATTEMPTS="$((ATTEMPTS + 1))"
+        [ "${ATTEMPTS}" -lt 60 ] || return 1
         sleep 1
     done
 }
@@ -60,21 +62,21 @@ startDatabase() {
 
 # Run lint and the smoke tests on a version of PHP, against the database. Returns non-zero if they fail.
 runTests() {
-    local version="$1"
+    local VERSION="$1"
 
-    docker run --rm --network "${NETWORK}" -v "${REPO_DIR}":/src:ro \
+    docker run --rm --network "${NETWORK}" --volume "${REPO_DIR}":/src:ro \
         --env TEST_DB_HOST="${DB_CONTAINER}" --env TEST_DB_NAME=test --env TEST_DB_USER=test \
         --env TEST_DB_PASSWORD=test --env TASK_QUEUE_TEST_ONLY="${TASK_QUEUE_TEST_ONLY:-}" \
-        "pgsql-task-queue-php${version}-test" sh /src/testing/php-versions/run-in-container.sh
+        "pgsql-task-queue-php${VERSION}-test" sh /src/testing/php-versions/run-in-container.sh
 }
 
 
 # Run PHPStan on a version of PHP. Returns non-zero if it finds any errors.
 runPhpStan() {
-    local version="$1"
+    local VERSION="$1"
 
-    docker run --rm --network none -v "${REPO_DIR}":/src:ro "pgsql-task-queue-php${version}-test" \
-        sh -c 'cp -r /src /app && cd /app && php vendor/bin/phpstan --no-progress --memory-limit=1G'
+    docker run --rm --network none --volume "${REPO_DIR}":/src:ro "pgsql-task-queue-php${VERSION}-test" \
+        sh -c 'cp --recursive /src /app && cd /app && php vendor/bin/phpstan --no-progress --memory-limit=1G'
 }
 
 

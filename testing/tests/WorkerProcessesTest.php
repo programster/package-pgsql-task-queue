@@ -6,8 +6,8 @@
  * its lease runs out, and an idle worker starts on a new task as soon as it's added, rather than when its wait is up.
  */
 
-use Programster\PgsqlTaskQueue\TaskCollection;
-use Programster\PgsqlTaskQueue\TaskQueue;
+use Programster\PgsqlTaskQueue\Collections\TaskCollection;
+use Programster\PgsqlTaskQueue\TaskStore;
 use Programster\PgsqlTaskQueue\Testing\SmokeTest;
 use Programster\PgsqlTaskQueue\Testing\TestDatabase;
 use Programster\PgsqlTaskQueue\Testing\TestHandler;
@@ -84,7 +84,7 @@ function fetchCount(string $query) : int
 
 $manyWorkers = function () : void {
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), null, TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore();
     $tasks = [];
 
     // 40 chains of 5 tasks, each depending on the one before it in its chain.
@@ -100,7 +100,7 @@ $manyWorkers = function () : void {
         }
     }
 
-    $queue->enqueue(...$tasks);
+    $store->enqueue(...$tasks);
     $workers = [];
 
     for ($i = 0; $i < 6; $i++)
@@ -134,10 +134,10 @@ $smoke->run("processes: six workers on 200 dependent tasks run each once, in dep
 
 $killedWorker = function () : void {
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), null, TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore();
     $hangs = TestHandler::createTask('hangs', 'hang', group: 'killed', leaseSeconds: 2);
     $dependent = TestHandler::createTask('dependent', 'record', new TaskCollection($hangs), group: 'killed');
-    $queue->enqueue($hangs, $dependent);
+    $store->enqueue($hangs, $dependent);
     $first = startWorkerProcess('killed', 0.2);
 
     $hasStarted = function () : bool {
@@ -160,14 +160,14 @@ $smoke->run("processes: a task whose worker was killed is removed, with its depe
 
 $notifyWakesWorker = function () : void {
     TestDatabase::reset();
-    $queue = new TaskQueue(TestDatabase::get(), null, TestDatabase::SCHEMA);
+    $store = TestDatabase::createStore();
 
     // A task that isn't due for a day keeps the group from emptying, so the worker waits.
-    $tomorrow = new \DateTimeImmutable('+1 day');
-    $queue->enqueue(TestHandler::createTask('tomorrow', group: 'notify', notBefore: $tomorrow));
+    $tomorrow = time() + 86400;
+    $store->enqueue(TestHandler::createTask('tomorrow', group: 'notify', notBefore: $tomorrow));
     $worker = startWorkerProcess('notify', 30);
     usleep(500000);
-    $queue->enqueue(TestHandler::createTask('now', 'record', group: 'notify'));
+    $store->enqueue(TestHandler::createTask('now', 'record', group: 'notify'));
 
     $hasRun = function () : bool {
         return (fetchCount("SELECT count(*) FROM public.test_run WHERE finished_at IS NOT NULL") === 1);
